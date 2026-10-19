@@ -17,7 +17,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { personaFor, PERSONAS } from './core/personas.js'
+import { personaFor, personaByName } from './core/personas.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
@@ -45,11 +45,6 @@ const CHESS_ENGINES = ['stockfish:6', 'minimax:3', 'greedy', 'llm']
 // Nombre alusivo al motor (lo que verá el rival en la sala).
 const ENGINE_NAME = { stockfish: 'Stockfish', minimax: 'Minimax', greedy: 'Goloso', llm: 'Neuronal' }
 const nameForEngine = (engine) => ENGINE_NAME[String(engine).split(/[:#]/)[0]] || engine
-
-function personaText (name, i) {
-  const known = PERSONAS.find(p => p.name.toLowerCase() === name.toLowerCase())
-  return known?.persona || `${name}, una persona conversadora y amable`
-}
 
 // Nombre estable y ÚNICO del pool (cada nombre = un dir de identidad propio).
 function uniqueNames (n, seen) {
@@ -100,7 +95,7 @@ function buildBots (args) {
     })
   }
   const names = args.names || Array.from({ length: args.count || 2 }, (_, i) => personaFor(i).name)
-  return names.map((name, i) => ({ name, persona: personaText(name, i), app: args.app, room: args.room }))
+  return names.map((name, i) => ({ name, persona: personaByName(name), app: args.app, room: args.room }))
 }
 
 function main () {

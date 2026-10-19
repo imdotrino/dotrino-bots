@@ -19,7 +19,7 @@
 import { fork } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { personaFor, PERSONAS } from './core/personas.js'
+import { personaFor, personaByName } from './core/personas.js'
 import { REPO_ROOT, DEEPSEEK_API_KEY } from './core/env.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -43,8 +43,7 @@ function parseArgs (argv) {
 function resolveBots (args) {
   if (args.names) {
     return args.names.map((name, i) => {
-      const known = PERSONAS.find(p => p.name.toLowerCase() === name.toLowerCase())
-      return { name, persona: known?.persona || `${name}, una persona conversadora y amable` }
+      return { name, persona: personaByName(name) }
     })
   }
   return Array.from({ length: args.count }, (_, i) => personaFor(i))
