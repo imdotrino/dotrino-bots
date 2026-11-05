@@ -27,8 +27,13 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { REPO_ROOT } from './env.js'
 
+/** @type {import('../types/index.js').CuarentaApp | null} */
 let _cache = null
 
+/**
+ * Carga las reglas y el motor de la app de cuarenta (una vez por proceso).
+ * @returns {Promise<import('../types/index.js').CuarentaApp>}
+ */
 export async function loadCuarentaEngine () {
   if (_cache) return _cache
   const appDir = process.env.CUARENTA_APP_DIR || path.resolve(REPO_ROOT, '..', 'dotrino-cuarenta')
@@ -50,14 +55,22 @@ export async function loadCuarentaEngine () {
 // que `fillsRun` en cuarentaRules.js). Antes esto permitía sumas en cualquier
 // peldaño → capturas ILEGALES como "tiro un 4 y me llevo 2,3,4 cubriendo el 5 con
 // 2+3", que el motor autoritativo rechaza como falta (+10 al rival).
+/**
+ * @param {import('../types/index.js').Card[]} table
+ * @param {number} v       valor del peldaño
+ * @param {boolean} atBase  ¿es la base de la escalera? (solo ahí vale la suma de 2)
+ * @returns {import('../types/index.js').Card[][]}
+ */
 function coverWays (table, v, atBase) {
+  /** @type {import('../types/index.js').Card[][]} */
   const ways = []
   for (const c of table) if (c.seq === v) ways.push([c])
   if (atBase && v <= 7) {
     const nums = table.filter(c => c.sum != null)
     for (let i = 0; i < nums.length; i++) {
       for (let j = i + 1; j < nums.length; j++) {
-        if (nums[i].sum + nums[j].sum === v) ways.push([nums[i], nums[j]])
+        // `sum` no es null: `nums` ya filtró las figuras.
+        if (/** @type {number} */ (nums[i].sum) + /** @type {number} */ (nums[j].sum) === v) ways.push([nums[i], nums[j]])
       }
     }
   }
@@ -67,7 +80,13 @@ function coverWays (table, v, atBase) {
 // Captura de MÁS cartas en una escalera contigua que arranca en `v` (se puede
 // parar en cualquier peldaño). `v` aquí es SIEMPRE un peldaño por encima de la base
 // → sin sumas. Devuelve el array de cartas (o [] si no sigue).
+/**
+ * @param {import('../types/index.js').Card[]} table
+ * @param {number} v
+ * @returns {import('../types/index.js').Card[]}
+ */
 function bestFrom (table, v) {
+  /** @type {import('../types/index.js').Card[]} */
   let best = []
   for (const way of coverWays(table, v, false)) {
     const ids = new Set(way.map(c => c.id))
@@ -83,9 +102,14 @@ function bestFrom (table, v) {
  * carta del pool (p.ej. la propia carta tirada durante la ventana de robo).
  * Devuelve array de cartas a levantar, o null si no se puede cubrir la base.
  * La BASE (played.seq) admite suma de 2; los peldaños superiores no.
+ * @param {import('../types/index.js').Card[]} table
+ * @param {{ seq: number }} played
+ * @param {string | null} [excludeId]
+ * @returns {import('../types/index.js').Card[] | null}
  */
 export function bestCapture (table, played, excludeId = null) {
   const pool = excludeId ? table.filter(c => c.id !== excludeId) : table
+  /** @type {import('../types/index.js').Card[] | null} */
   let best = null
   for (const way of coverWays(pool, played.seq, true)) {
     const ids = new Set(way.map(c => c.id))
@@ -98,7 +122,13 @@ export function bestCapture (table, played, excludeId = null) {
 
 // ───────────────────────── heurística de jugada ─────────────────────────────
 
-/** Evalúa tirar `card` en mi turno: capturar (selección) o botar. */
+/**
+ * Evalúa tirar `card` en mi turno: capturar (selección) o botar.
+ * @param {import('../types/index.js').CuarentaRules} rules
+ * @param {import('../types/index.js').CuarentaView} view
+ * @param {import('../types/index.js').Card} card
+ * @returns {{ capture: boolean, captured: string[], pts: number, cards: number, score: number }}
+ */
 export function evaluatePlay (rules, view, card) {
   const table = view.table || []
   const cap = bestCapture(table, card)
@@ -129,7 +159,13 @@ export function evaluatePlay (rules, view, card) {
   return { capture: false, captured: [], pts: 0, cards: 0, score: -1000 - risk }
 }
 
-/** Decide la jugada del turno: { card, captured }. Niveles: 1 azar / 2 normal / 3 duro. */
+/**
+ * Decide la jugada del turno: { card, captured }. Niveles: 1 azar / 2 normal / 3 duro.
+ * @param {import('../types/index.js').CuarentaRules} rules
+ * @param {import('../types/index.js').CuarentaView} view
+ * @param {{ level?: number }} [opts]
+ * @returns {{ card: string, captured: string[] } | null}
+ */
 export function choosePlay (rules, view, opts = {}) {
   const level = opts.level || 2
   const hand = view.myHand || []
@@ -149,7 +185,12 @@ export function choosePlay (rules, view, opts = {}) {
   return { card: pick.c.id, captured: pick.captured }
 }
 
-/** Ventana de claim: mejor robo de la carta dejada, o null si no puedo levantarla. */
+/**
+ * Ventana de claim: mejor robo de la carta dejada, o null si no puedo levantarla.
+ * @param {import('../types/index.js').CuarentaRules} rules
+ * @param {import('../types/index.js').CuarentaView} view
+ * @returns {{ captured: string[] } | null}
+ */
 export function chooseRob (rules, view) {
   const table = view.table || []
   const result = table.find(c => c.id === view.claimCardId)
@@ -164,11 +205,15 @@ export function chooseRob (rules, view) {
  * del mazo; la más alta gana la data (reparte). Las cartas están ocultas, así que la
  * elección es puramente al azar entre los índices libres. Devuelve { index } o null
  * si ya escogí o no quedan índices.
+ * @param {import('../types/index.js').CuarentaRules} rules
+ * @param {import('../types/index.js').CuarentaView} view
+ * @returns {{ index: number } | null}
  */
 export function chooseCut (rules, view) {
   const d = view.draw
   if (!d || d.myPick) return null // ya escogí (o no estamos en corte)
   const taken = new Set(d.takenIndexes || [])
+  /** @type {number[]} */
   const free = []
   for (let i = 0; i < d.total; i++) if (!taken.has(i)) free.push(i)
   if (!free.length) return null
@@ -176,7 +221,11 @@ export function chooseCut (rules, view) {
 }
 
 /** Carry (robo de continuación): mejor escalera desde `carry.value` con cartas de la
- *  mesa, o null. No usa carta de la mano ni resultado: es robo puro de la mesa. */
+ *  mesa, o null. No usa carta de la mano ni resultado: es robo puro de la mesa.
+ * @param {import('../types/index.js').CuarentaRules} rules
+ * @param {import('../types/index.js').CuarentaView} view
+ * @returns {{ captured: string[] } | null}
+ */
 export function chooseCarryRob (rules, view) {
   const base = view.carry?.value
   if (base == null) return null

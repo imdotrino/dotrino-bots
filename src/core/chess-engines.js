@@ -20,12 +20,26 @@ import { boardToFen, uciToMove } from './chess-fen.js'
 import { createStockfish } from './chess-stockfish.js'
 import { Brain } from './brain.js'
 
+/**
+ * @param {import('../types/index.js').Board} board
+ * @param {import('../types/index.js').Square} from
+ * @param {import('../types/index.js').Square} to
+ * @returns {import('../types/index.js').ChessMove}
+ */
 function toMove (board, from, to) {
   const piece = board[from.row]?.[from.col] || ''
   const captured = board[to.row]?.[to.col] || ''
   return { from, to, piece, captured }
 }
 
+/**
+ * @param {import('../types/index.js').ChessRules} rules
+ * @param {import('../types/index.js').Board} board
+ * @param {import('../types/index.js').Square} from
+ * @param {import('../types/index.js').Square} to
+ * @param {import('../types/index.js').MoveRecord[]} mh
+ * @returns {boolean}
+ */
 function isLegal (rules, board, from, to, mh) {
   const piece = board[from.row]?.[from.col]
   if (!piece) return false
@@ -33,6 +47,10 @@ function isLegal (rules, board, from, to, mh) {
   return dests.some(d => d.row === to.row && d.col === to.col)
 }
 
+/**
+ * @param {number} depth
+ * @returns {import('../types/index.js').ChessStrategy}
+ */
 function minimaxEngine (depth) {
   return {
     name: `minimax:${depth}`,
@@ -40,6 +58,7 @@ function minimaxEngine (depth) {
   }
 }
 
+/** @returns {import('../types/index.js').ChessStrategy} */
 function greedyEngine () {
   return {
     name: 'greedy',
@@ -47,7 +66,12 @@ function greedyEngine () {
   }
 }
 
+/**
+ * @param {{ skill?: number, elo?: number | null, movetimeMs?: number }} opts
+ * @returns {import('../types/index.js').ChessStrategy}
+ */
 function stockfishEngine ({ skill, elo, movetimeMs }) {
+  /** @type {ReturnType<typeof createStockfish> | null} */
   let sfPromise = null
   const getSf = () => {
     if (!sfPromise) sfPromise = createStockfish({ skill, elo, movetimeMs })
@@ -70,6 +94,10 @@ function stockfishEngine ({ skill, elo, movetimeMs }) {
   }
 }
 
+/**
+ * @param {string} persona
+ * @returns {import('../types/index.js').ChessStrategy}
+ */
 function llmEngine (persona) {
   const brain = new Brain({ persona: persona || 'un ajedrecista casual y conversador' })
   return {
@@ -88,6 +116,11 @@ function llmEngine (persona) {
   }
 }
 
+/**
+ * @param {string} [spec]  ver la cabecera (stockfish, stockfish:5, stockfish#1350, minimax:2, greedy, llm)
+ * @param {{ persona?: string }} [opts]
+ * @returns {import('../types/index.js').ChessStrategy}
+ */
 export function createChessEngine (spec = 'minimax:3', { persona = '' } = {}) {
   const s = String(spec || 'minimax:3').trim()
   const eloMatch = s.match(/^stockfish#(\d+)$/)

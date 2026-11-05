@@ -4,12 +4,23 @@
  * actividad simulada se parezca a la de una persona real.
  */
 
+/** @param {number} ms @returns {Promise<void>} */
 export const sleep = (ms) => new Promise(r => setTimeout(r, Math.max(0, ms)))
 
-/** Entero aleatorio en [min, max]. */
+/**
+ * Entero aleatorio en [min, max].
+ * @param {number} min
+ * @param {number} max
+ * @returns {number}
+ */
 export const randInt = (min, max) => Math.floor(min + Math.random() * (max - min + 1))
 
-/** Valor aleatorio en [base*(1-spread), base*(1+spread)]. */
+/**
+ * Valor aleatorio en [base*(1-spread), base*(1+spread)].
+ * @param {number} base
+ * @param {number} [spread]
+ * @returns {number}
+ */
 export const jitter = (base, spread = 0.35) => base * (1 + (Math.random() * 2 - 1) * spread)
 
 /**
@@ -31,6 +42,7 @@ export const MAX_REPLY_MS = 30 * 60 * 1000       // 30 min (desganado)
  * de 30s; interés bajo → hasta 30min. Con jitter para que no sea mecánico.
  *
  * @param {number} interest  en [0,1]
+ * @returns {number}
  */
 export function replyDelayMs (interest) {
   const i = Math.max(0, Math.min(1, interest))
@@ -42,6 +54,8 @@ export function replyDelayMs (interest) {
 /**
  * Tiempo de "tipeo" proporcional al largo del texto: ~45-95 ms por carácter,
  * con piso y techo razonables. Simula escribir el mensaje.
+ * @param {string | null | undefined} text
+ * @returns {number}
  */
 export function typeMs (text) {
   const perChar = jitter(60, 0.4)

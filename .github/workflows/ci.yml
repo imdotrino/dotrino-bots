@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # Sin scripts de instalación de las dependencias (CONVENCIONES §1.1).
+      - run: npm ci --ignore-scripts
+      # Los tipos: `tsc --noEmit` con strict. El repo no tiene suite propia; la prueba
+      # de humo (`npm run smoke:sealed`) necesita el proxio de verdad y no corre aquí.
+      - run: npm run type-check

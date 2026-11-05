@@ -19,6 +19,10 @@ const MODEL = 'deepseek-chat'
  * ("Lucía: …") y comillas que envuelven el mensaje. Si tras limpiar queda
  * vacío, devuelve el original (no romper un mensaje que era sólo una risa).
  */
+/**
+ * @param {unknown} raw
+ * @returns {string}
+ */
 function sanitizeChat (raw) {
   const orig = String(raw || '').trim()
   let t = orig
@@ -31,8 +35,8 @@ function sanitizeChat (raw) {
 
 export class Brain {
   /**
-   * @param {Object} opts
-   * @param {string} opts.persona  Descripción del personaje del bot (en es).
+   * @param {Object} [opts]
+   * @param {string} [opts.persona]  Descripción del personaje del bot (en es).
    * @param {string} [opts.apiKey]
    */
   constructor ({ persona, apiKey = DEEPSEEK_API_KEY } = {}) {
@@ -41,6 +45,11 @@ export class Brain {
     this.enabled = !!apiKey
   }
 
+  /**
+   * @param {Array<{ role: 'system' | 'user' | 'assistant', content: string }>} messages
+   * @param {{ temperature?: number, maxTokens?: number }} [opts]
+   * @returns {Promise<string>}
+   */
   async _call (messages, { temperature = 0.9, maxTokens = 120 } = {}) {
     if (!this.enabled) throw new Error('no-deepseek')
     const res = await fetch(API_URL, {
@@ -69,10 +78,12 @@ export class Brain {
    * @param {Array<{name:string, text:string, isMe:boolean}>} history
    * @param {string} room
    * @param {Object} [opts]
-   * @param {'opener'|'normal'|'shift'|'nudge'|'annoyed'} [opts.mode]
+   * @param {import('../types/index.js').ChatMode} [opts.mode]
    * @param {string|null} [opts.trigger]     palabra disparadora para cambiar de tema
    * @param {string|null} [opts.targetName]  a quién dirigirse (mensaje normal)
    * @param {boolean} [opts.wantQuestion]    forzar que termine en pregunta
+   * @param {string|null} [opts.headline]    titular actual para el modo 'shift'
+   * @param {string|null} [opts.mentionText] lo que te dijeron, para el modo 'reply'
    * @returns {Promise<string>}
    */
   async composeChat (history, room, opts = {}) {
@@ -136,7 +147,7 @@ export class Brain {
    * `options`. Ante fallo, elige al azar (decisión válida igual).
    * @param {string} question
    * @param {string[]} options
-   * @returns {Promise<string>}
+   * @returns {Promise<string | null>}  null si no hay opciones
    */
   async decide (question, options) {
     if (!Array.isArray(options) || options.length === 0) return null
@@ -155,8 +166,14 @@ export class Brain {
     }
   }
 
+  /**
+   * @param {Array<{name:string, text:string, isMe:boolean}>} history
+   * @param {import('../types/index.js').ChatMode} [mode]
+   * @param {string | null} [trigger]
+   * @returns {string}
+   */
   _fallbackChat (history, mode = 'normal', trigger = null) {
-    const pick = (arr) => arr[Math.floor(Math.random() * arr.length)]
+    const pick = (/** @type {string[]} */ arr) => arr[Math.floor(Math.random() * arr.length)]
     if (mode === 'nudge') return pick(['¿hooola? jaja ¿nadie?', '¿se cayó el chat o qué?', 'oigan, ¿alguien ahí?'])
     if (mode === 'annoyed') return pick(['bueno, hablo solo entonces', 'nada, olvídalo', 'ok, me quedé hablando solo jaja'])
     if (mode === 'shift' && trigger) return pick([`hablando de ${trigger}, ¿vieron lo último?`, `lo de ${trigger} me recordó a otra cosa`])

@@ -20,7 +20,7 @@ import { installNodeGlobals } from './node-globals.js'
  * @param {import('@dotrino/identity/node').Identity} opts.identity
  * @param {string} opts.dir   Directorio de persistencia del bot.
  * @param {string} [opts.url] URL del proxy (default: PROXY_URL del .env).
- * @returns {Promise<{ client, token:string, identify():Promise<void> }>}
+ * @returns {Promise<import('../types/index.js').BotTransport>}
  */
 export async function createTransport ({ identity, dir, url = PROXY_URL }) {
   installNodeGlobals(dir)
@@ -36,7 +36,7 @@ export async function createTransport ({ identity, dir, url = PROXY_URL }) {
   // con qué sellar, así que se para aquí en vez de arrancar hablando en claro.
   const myEncPub = await identity.getEncryptionPubkey()
   if (!myEncPub) {
-    const e = new Error('[bots] the identity returned no encryption key: nothing can be sealed')
+    const e = /** @type {Error & { code?: string }} */ (new Error('[bots] the identity returned no encryption key: nothing can be sealed'))
     e.code = 'no-encpub'
     throw e
   }
@@ -53,7 +53,7 @@ export async function createTransport ({ identity, dir, url = PROXY_URL }) {
     const publickey = identity.me?.publickey
     if (!publickey || !client.token) return
     // El sobre lo arma el pilar (`identifyAs`), que le pone el destinatario.
-    await client.identifyAs({ publickey, sign: (d) => identity.signData(d) })
+    await client.identifyAs({ publickey, sign: (/** @type {unknown} */ d) => identity.signData(d) })
   }
   await identify()
   // Re-identificar al reconectar (el token cambia).

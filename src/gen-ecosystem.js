@@ -23,7 +23,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
 const CONFIG = path.join(ROOT, 'bots.config.json')
 
+/**
+ * @param {string[]} argv
+ * @returns {import('./types/index.js').CliArgs}
+ */
 function parseArgs (argv) {
+  /** @type {import('./types/index.js').CliArgs} */
   const a = { app: 'chat', room: 'general', count: null, names: null, append: false }
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i], v = argv[i + 1]
@@ -43,10 +48,17 @@ function parseArgs (argv) {
 // Motores variados para que cada bot de ajedrez juegue distinto.
 const CHESS_ENGINES = ['stockfish:6', 'minimax:3', 'greedy', 'llm']
 // Nombre alusivo al motor (lo que verá el rival en la sala).
+/** @type {Record<string, string>} */
 const ENGINE_NAME = { stockfish: 'Stockfish', minimax: 'Minimax', greedy: 'Goloso', llm: 'Neuronal' }
+/** @param {string} engine @returns {string} */
 const nameForEngine = (engine) => ENGINE_NAME[String(engine).split(/[:#]/)[0]] || engine
 
 // Nombre estable y ÚNICO del pool (cada nombre = un dir de identidad propio).
+/**
+ * @param {number} n
+ * @param {Set<string>} seen  nombres ya usados, en minúsculas (se amplía)
+ * @returns {string[]}
+ */
 function uniqueNames (n, seen) {
   const out = []
   for (let i = 0; out.length < n; i++) {
@@ -58,6 +70,10 @@ function uniqueNames (n, seen) {
   return out
 }
 
+/**
+ * @param {import('./types/index.js').CliArgs} args
+ * @returns {import('./types/index.js').FleetBot[]}
+ */
 function buildBots (args) {
   // Cuarenta: mesas de 2 (1 host c/u) y mesas de 4 (1 host + 2 fillers c/u). Cada
   // bot es un usuario independiente (1 identidad = 1 asiento). Las mesas de bots
@@ -66,7 +82,9 @@ function buildBots (args) {
     const engine = args.engine || 'heuristic:2'
     const n2 = args.tables2 != null ? args.tables2 : 2
     const n4 = args.tables4 != null ? args.tables4 : 1
+    /** @type {Set<string>} */
     const seen = new Set()
+    /** @type {import('./types/index.js').FleetBot[]} */
     const out = []
     for (const name of uniqueNames(n2, seen)) {
       out.push({ name, persona: `${name}, jugador de cuarenta`, app: 'cuarenta', room: args.room, role: 'host', size: 2, engine })
@@ -86,6 +104,7 @@ function buildBots (args) {
     if (args.engines) engines = args.engines
     else if (args.count) engines = Array.from({ length: args.count }, (_, i) => CHESS_ENGINES[i % CHESS_ENGINES.length])
     else engines = [...CHESS_ENGINES]
+    /** @type {Record<string, number>} */
     const seen = {}
     return engines.map((engine) => {
       const base = nameForEngine(engine)
@@ -104,9 +123,10 @@ function main () {
 
   if (args.append && fs.existsSync(CONFIG)) {
     try {
+      /** @type {import('./types/index.js').FleetBot[]} */
       const prev = JSON.parse(fs.readFileSync(CONFIG, 'utf8'))
       // Dedup por app+room+name (la identidad de un proceso PM2).
-      const key = b => `${b.app}/${b.room}/${b.name.toLowerCase()}`
+      const key = (/** @type {import('./types/index.js').FleetBot} */ b) => `${b.app}/${b.room}/${b.name.toLowerCase()}`
       const seen = new Set(prev.map(key))
       fleet = [...prev, ...fleet.filter(b => !seen.has(key(b)))]
     } catch (_) {}

@@ -23,23 +23,32 @@ const {
 } = process.env
 
 const stamp = () => new Date().toISOString().slice(11, 19)
+/** @type {import('./types/index.js').BotLog} */
 const log = (...a) => console.log(stamp(), ...a)
 
-async function buildChat (identity) {
+/**
+ * @param {import('@dotrino/identity/node').Identity} identity
+ * @param {string} dir  BOT_DIR, ya comprobado
+ */
+async function buildChat (identity, dir) {
   const { createTransport } = await import('./core/transport.js')
   const { Brain } = await import('./core/brain.js')
   const { TopicFeed, ALL_CATEGORIES } = await import('./core/topics.js')
   const { ChatBot } = await import('./bots/chat-bot.js')
-  const transport = await createTransport({ identity, dir: BOT_DIR })
+  const transport = await createTransport({ identity, dir })
   const brain = new Brain({ persona: BOT_PERSONA })
   const categories = BOT_TOPICS ? BOT_TOPICS.split(',').map(s => s.trim()).filter(Boolean) : ALL_CATEGORIES
   const topics = new TopicFeed({ categories })
-  return new ChatBot({ identity, transport, brain, topics, registryDir: path.dirname(BOT_DIR), nickname: BOT_NAME, room: BOT_ROOM, log })
+  return new ChatBot({ identity, transport, brain, topics, registryDir: path.dirname(dir), nickname: BOT_NAME, room: BOT_ROOM, log })
 }
 
-async function buildChess (identity) {
+/**
+ * @param {import('@dotrino/identity/node').Identity} identity
+ * @param {string} dir  BOT_DIR, ya comprobado
+ */
+async function buildChess (identity, dir) {
   const { installNodeGlobals } = await import('./core/node-globals.js')
-  installNodeGlobals(BOT_DIR)
+  installNodeGlobals(dir)
   const { getWebSocketProxyClient } = await import('@dotrino/proxy-client')
   const { createLobby, discoveryChannel, roomChannel } = await import('@dotrino/lobby')
   const { loadChessEngine } = await import('./core/chess-engine.js')
@@ -59,12 +68,16 @@ async function buildChess (identity) {
     start: 'full', onSeatVacated: 'pause', playerName: BOT_NAME
   })
   log(`chess engine: ${strategy.name}`)
-  return new ChessBot({ lobby, identity, engineRules: rules, engine: strategy, discoveryChannel, roomChannel, registryDir: path.dirname(BOT_DIR), nickname: BOT_NAME, log })
+  return new ChessBot({ lobby, identity, engineRules: rules, engine: strategy, discoveryChannel, roomChannel, registryDir: path.dirname(dir), nickname: BOT_NAME, log })
 }
 
-async function buildCuarenta (identity) {
+/**
+ * @param {import('@dotrino/identity/node').Identity} identity
+ * @param {string} dir  BOT_DIR, ya comprobado
+ */
+async function buildCuarenta (identity, dir) {
   const { installNodeGlobals } = await import('./core/node-globals.js')
-  installNodeGlobals(BOT_DIR)
+  installNodeGlobals(dir)
   const { getWebSocketProxyClient } = await import('@dotrino/proxy-client')
   const { createLobby, discoveryChannel, roomChannel } = await import('@dotrino/lobby')
   const { loadCuarentaEngine } = await import('./core/cuarenta-engine.js')
@@ -73,7 +86,7 @@ async function buildCuarenta (identity) {
   const { PROXY_URL } = await import('./core/env.js')
 
   const role = process.env.BOT_ROLE === 'filler' ? 'filler' : 'host'
-  const tableSize = parseInt(process.env.BOT_TABLE_SIZE, 10) === 4 ? 4 : 2
+  const tableSize = parseInt(process.env.BOT_TABLE_SIZE || '', 10) === 4 ? 4 : 2
 
   const { rules, makeCuarentaEngine, setPendingConfig } = await loadCuarentaEngine()
   const engine = makeCuarentaEngine() // motor de reglas que corre el host del lobby
@@ -91,19 +104,20 @@ async function buildCuarenta (identity) {
   log(`cuarenta ${role} table${tableSize}, engine ${strategy.name}`)
   return new CuarentaBot({
     lobby, identity, rules, engine: strategy, setPendingConfig, discoveryChannel, roomChannel,
-    role, tableSize, registryDir: path.dirname(BOT_DIR), nickname: BOT_NAME, log
+    role, tableSize, registryDir: path.dirname(dir), nickname: BOT_NAME, log
   })
 }
 
 async function main () {
   if (!BOT_DIR) throw new Error('BOT_DIR is required')
-  const identity = await Identity.connect({ dir: BOT_DIR })
+  const dir = BOT_DIR
+  const identity = await Identity.connect({ dir })
 
   let bot
   switch (BOT_APP) {
-    case 'chat': bot = await buildChat(identity); break
-    case 'chess': bot = await buildChess(identity); break
-    case 'cuarenta': bot = await buildCuarenta(identity); break
+    case 'chat': bot = await buildChat(identity, dir); break
+    case 'chess': bot = await buildChess(identity, dir); break
+    case 'cuarenta': bot = await buildCuarenta(identity, dir); break
     default: throw new Error(`Unsupported app: ${BOT_APP}`)
   }
 

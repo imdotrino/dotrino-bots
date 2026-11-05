@@ -24,7 +24,12 @@ import { REPO_ROOT, DEEPSEEK_API_KEY } from './core/env.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
+/**
+ * @param {string[]} argv
+ * @returns {import('./types/index.js').CliArgs}
+ */
 function parseArgs (argv) {
+  /** @type {import('./types/index.js').CliArgs} */
   const a = { app: 'chat', room: 'general', count: 2, names: null }
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i]
@@ -40,13 +45,17 @@ function parseArgs (argv) {
   return a
 }
 
+/**
+ * @param {import('./types/index.js').CliArgs} args
+ * @returns {Array<{ name: string, persona: string }>}
+ */
 function resolveBots (args) {
   if (args.names) {
     return args.names.map((name, i) => {
       return { name, persona: personaByName(name) }
     })
   }
-  return Array.from({ length: args.count }, (_, i) => personaFor(i))
+  return Array.from({ length: args.count ?? 0 }, (_, i) => personaFor(i))
 }
 
 async function main () {
@@ -56,6 +65,7 @@ async function main () {
   console.log(`Dotrino bots — app=${args.app} room=#${args.room} bots=${bots.length}`)
   if (!DEEPSEEK_API_KEY) console.log('⚠ DEEPSEEK_API_KEY not found: bots will use fallback replies.')
 
+  /** @type {import('node:child_process').ChildProcess[]} */
   const children = []
   bots.forEach((b, i) => {
     const dir = path.join(REPO_ROOT, 'identities', args.app, b.name.toLowerCase())
@@ -89,7 +99,10 @@ async function main () {
   try {
     const { watchDependencies } = await import('@dotrino/update/deps')
     watchDependencies({ dir: path.join(__dirname, '..'), name: 'bots' })
-  } catch (e) { console.error('[update] could not start the watch:', e.code || e.message) }
+  } catch (e) {
+    const err = /** @type {NodeJS.ErrnoException} */ (e)
+    console.error('[update] could not start the watch:', err.code || err.message)
+  }
 }
 
 main()

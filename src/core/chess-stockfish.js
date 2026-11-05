@@ -10,22 +10,32 @@
 import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
+/**
+ * Lo que se usa del módulo WASM crudo de `stockfish` (no trae tipos).
+ * @typedef {object} RawStockfish
+ * @property {(name: 'command', ret: null, argTypes: ['string'], args: [string]) => void} ccall
+ * @property {((line: unknown) => void) | undefined} listener
+ */
+
+/** @type {Promise<RawStockfish> | null} */
 let _enginePromise = null
 
+/** @returns {Promise<RawStockfish>} */
 function loadRawEngine () {
-  if (!_enginePromise) _enginePromise = require('stockfish')()
+  if (!_enginePromise) _enginePromise = /** @type {Promise<RawStockfish>} */ (require('stockfish')())
   return _enginePromise
 }
 
 /**
  * @param {Object} [opts]
  * @param {number} [opts.skill]      Skill Level 0–20 (default 10)
- * @param {number} [opts.elo]        UCI_Elo (si se da, ignora skill)
+ * @param {number | null} [opts.elo] UCI_Elo (si se da, ignora skill)
  * @param {number} [opts.movetimeMs] tiempo de cálculo por jugada (default 600)
+ * @returns {Promise<{ movetimeMs: number, bestMoveUci (fen: string): Promise<string | null> }>}
  */
 export async function createStockfish ({ skill = 10, elo = null, movetimeMs = 600 } = {}) {
   const engine = await loadRawEngine()
-  const cmd = (c) => engine.ccall('command', null, ['string'], [c])
+  const cmd = (/** @type {string} */ c) => engine.ccall('command', null, ['string'], [c])
 
   cmd('uci')
   cmd('setoption name Threads value 1')
@@ -38,11 +48,17 @@ export async function createStockfish ({ skill = 10, elo = null, movetimeMs = 60
   cmd('isready')
   cmd('ucinewgame')
 
+  /** @type {Promise<unknown>} */
   let chain = Promise.resolve()
 
+  /**
+   * @param {string} fen
+   * @returns {Promise<string | null>} la jugada UCI, o null si no contestó a tiempo
+   */
   function searchOnce (fen) {
     return new Promise((resolve) => {
       const prev = engine.listener
+      /** @type {ReturnType<typeof setTimeout> | null} */
       let timer = null
       engine.listener = (line) => {
         if (typeof line === 'string' && line.startsWith('bestmove')) {
@@ -60,6 +76,7 @@ export async function createStockfish ({ skill = 10, elo = null, movetimeMs = 60
   return {
     movetimeMs,
     /** Serializa las búsquedas (un motor compartido por proceso). */
+    /** @param {string} fen */
     bestMoveUci (fen) {
       const run = chain.then(() => searchOnce(fen))
       chain = run.catch(() => {})

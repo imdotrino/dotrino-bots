@@ -7,6 +7,13 @@
  */
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
 
+/**
+ * @param {import('../types/index.js').Board} board
+ * @param {import('../types/index.js').ChessColor} color  a quién le toca
+ * @param {import('../types/index.js').MoveRecord[]} [moveHistory]
+ * @param {Pick<import('../types/index.js').ChessRules, 'hasPieceMoved'> | null} [rules]
+ * @returns {string} FEN
+ */
 export function boardToFen (board, color, moveHistory = [], rules = null) {
   let placement = ''
   for (let r = 0; r < 8; r++) {
@@ -21,7 +28,7 @@ export function boardToFen (board, color, moveHistory = [], rules = null) {
 
   const turn = color === 'white' ? 'w' : 'b'
 
-  const moved = (row, col) => (rules?.hasPieceMoved ? rules.hasPieceMoved(moveHistory, row, col) : false)
+  const moved = (/** @type {number} */ row, /** @type {number} */ col) => (rules?.hasPieceMoved ? rules.hasPieceMoved(moveHistory, row, col) : false)
   let cast = ''
   if (board[7][4] === 'K') {
     if (board[7][7] === 'R' && !moved(7, 4) && !moved(7, 7)) cast += 'K'
@@ -44,11 +51,15 @@ export function boardToFen (board, color, moveHistory = [], rules = null) {
   return `${placement} ${turn} ${cast} ${ep} 0 ${fullmove}`
 }
 
-/** 'e2e4' / 'e7e8q' → { from:{row,col}, to:{row,col}, promotion } */
+/**
+ * 'e2e4' / 'e7e8q' → { from:{row,col}, to:{row,col}, promotion }
+ * @param {string | null | undefined} uci
+ * @returns {{ from: import('../types/index.js').Square, to: import('../types/index.js').Square, promotion: string | null } | null}
+ */
 export function uciToMove (uci) {
   if (!uci || uci.length < 4) return null
-  const col = (ch) => ch.charCodeAt(0) - 97
-  const row = (ch) => 8 - parseInt(ch, 10)
+  const col = (/** @type {string} */ ch) => ch.charCodeAt(0) - 97
+  const row = (/** @type {string} */ ch) => 8 - parseInt(ch, 10)
   return {
     from: { row: row(uci[1]), col: col(uci[0]) },
     to: { row: row(uci[3]), col: col(uci[2]) },

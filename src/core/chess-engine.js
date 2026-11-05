@@ -14,8 +14,13 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { REPO_ROOT } from './env.js'
 
+/** @type {import('../types/index.js').ChessApp | null} */
 let _cache = null
 
+/**
+ * Carga las reglas y el motor de la app de ajedrez (una vez por proceso).
+ * @returns {Promise<import('../types/index.js').ChessApp>}
+ */
 export async function loadChessEngine () {
   if (_cache) return _cache
   const appDir = process.env.CHESS_APP_DIR || path.resolve(REPO_ROOT, '..', 'dotrino-chess')
@@ -27,11 +32,14 @@ export async function loadChessEngine () {
 
 // ----- evaluación -----
 
+/** @type {Record<string, number>} */
 const VAL = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 20000 }
+/** @param {import('../types/index.js').Piece} piece */
 const isWhitePiece = (piece) => piece === piece.toUpperCase()
 
 // Piece-square tables (perspectiva de las BLANCAS, fila 0 = rank 8 ... fila 7 =
 // rank 1). Para las negras se espeja verticalmente. Valores en centipeones.
+/** @type {Record<string, number[][]>} */
 const PST = {
   p: [
     [0, 0, 0, 0, 0, 0, 0, 0],
@@ -95,7 +103,11 @@ const PST = {
   ]
 }
 
-/** Evaluación estática en centipeones, desde la perspectiva de las BLANCAS. */
+/**
+ * Evaluación estática en centipeones, desde la perspectiva de las BLANCAS.
+ * @param {import('../types/index.js').Board} board
+ * @returns {number}
+ */
 function evaluate (board) {
   let score = 0
   for (let r = 0; r < 8; r++) {
@@ -116,9 +128,19 @@ function evaluate (board) {
 
 // ----- generación / orden de jugadas -----
 
+/** @param {import('../types/index.js').Piece | null | undefined} piece @returns {number} */
 const val = (piece) => (piece ? (VAL[piece.toLowerCase()] || 0) : 0)
 
+/**
+ * Todas las jugadas legales de `color`.
+ * @param {import('../types/index.js').ChessRules} rules
+ * @param {import('../types/index.js').Board} board
+ * @param {import('../types/index.js').ChessColor} color
+ * @param {import('../types/index.js').MoveRecord[]} [moveHistory]
+ * @returns {import('../types/index.js').ChessMove[]}
+ */
 export function legalMoves (rules, board, color, moveHistory = []) {
+  /** @type {import('../types/index.js').ChessMove[]} */
   const out = []
   for (let r = 0; r < 8; r++) {
     for (let c = 0; c < 8; c++) {
@@ -134,7 +156,14 @@ export function legalMoves (rules, board, color, moveHistory = []) {
   return out
 }
 
-/** Jugadas ordenadas: capturas primero (MVV-LVA) para mejor poda alfa-beta. */
+/**
+ * Jugadas ordenadas: capturas primero (MVV-LVA) para mejor poda alfa-beta.
+ * @param {import('../types/index.js').ChessRules} rules
+ * @param {import('../types/index.js').Board} board
+ * @param {import('../types/index.js').ChessColor} color
+ * @param {import('../types/index.js').MoveRecord[]} mh
+ * @returns {import('../types/index.js').ChessMove[]}
+ */
 function orderedMoves (rules, board, color, mh) {
   const moves = legalMoves(rules, board, color, mh)
   moves.sort((a, b) => (val(b.captured) - val(b.piece) / 10) - (val(a.captured) - val(a.piece) / 10))
@@ -142,10 +171,23 @@ function orderedMoves (rules, board, color, mh) {
 }
 
 const MATE = 1000000
+/** @param {import('../types/index.js').ChessColor} c @returns {import('../types/index.js').ChessColor} */
 const other = (c) => (c === 'white' ? 'black' : 'white')
+/** @param {import('../types/index.js').ChessColor} c */
 const sign = (c) => (c === 'white' ? 1 : -1)
 
 // Negamax con poda alfa-beta. Devuelve el valor desde la perspectiva de `color`.
+/**
+ * @param {import('../types/index.js').ChessRules} rules
+ * @param {import('../types/index.js').Board} board
+ * @param {import('../types/index.js').ChessColor} color
+ * @param {number} depth
+ * @param {number} alpha
+ * @param {number} beta
+ * @param {number} ply
+ * @param {number} deadline  Date.now() límite
+ * @returns {number}
+ */
 function negamax (rules, board, color, depth, alpha, beta, ply, deadline) {
   if (Date.now() > deadline) return sign(color) * evaluate(board)
   const moves = orderedMoves(rules, board, color, [])
@@ -168,7 +210,12 @@ function negamax (rules, board, color, depth, alpha, beta, ply, deadline) {
 /**
  * Elige la mejor jugada con profundización iterativa hasta `maxDepth` o agotar
  * `timeBudgetMs`. Entre jugadas casi-iguales (margen) elige al azar para variar.
- * @returns {{from,to,piece,captured}|null}
+ * @param {import('../types/index.js').ChessRules} rules
+ * @param {import('../types/index.js').Board} board
+ * @param {import('../types/index.js').ChessColor} color
+ * @param {import('../types/index.js').MoveRecord[]} [moveHistory]
+ * @param {{ maxDepth?: number, timeBudgetMs?: number, margin?: number }} [opts]
+ * @returns {import('../types/index.js').ChessMove | null}
  */
 export function chooseMove (rules, board, color, moveHistory = [], opts = {}) {
   const maxDepth = opts.maxDepth || 3
@@ -184,6 +231,7 @@ export function chooseMove (rules, board, color, moveHistory = [], opts = {}) {
 
   for (let depth = 1; depth <= maxDepth; depth++) {
     let alpha = -Infinity
+    /** @type {Array<{ m: import('../types/index.js').ChessMove, s: number }>} */
     const results = []
     let aborted = false
     // Probar primero la mejor de la iteración previa (mejora la poda).
@@ -212,6 +260,11 @@ export function chooseMove (rules, board, color, moveHistory = [], opts = {}) {
 /**
  * Motor "greedy" de 1 jugada (la primera implementación): jaque mate inmediato >
  * captura de mayor valor > da jaque > aleatorio. Débil pero rápido y variado.
+ * @param {import('../types/index.js').ChessRules} rules
+ * @param {import('../types/index.js').Board} board
+ * @param {import('../types/index.js').ChessColor} color
+ * @param {import('../types/index.js').MoveRecord[]} [moveHistory]
+ * @returns {import('../types/index.js').ChessMove | null}
  */
 export function greedyMove (rules, board, color, moveHistory = []) {
   const moves = legalMoves(rules, board, color, moveHistory)
@@ -223,6 +276,7 @@ export function greedyMove (rules, board, color, moveHistory = []) {
       if (rules.isCheckmate(nb, opp, moveHistory)) return m
     } catch (_) {}
   }
+  /** @type {import('../types/index.js').ChessMove[]} */
   let best = []; let bestScore = -Infinity
   for (const m of moves) {
     let s = (m.captured ? (VAL[m.captured.toLowerCase()] || 0) : 0) * 10
@@ -237,6 +291,7 @@ export function greedyMove (rules, board, color, moveHistory = []) {
 }
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
+/** @param {import('../types/index.js').Square | null | undefined} sq @returns {string} casilla algebraica ('e4') */
 export const coord = (sq) => (sq ? `${FILES[sq.col]}${8 - sq.row}` : '?')
 /** UCI de una jugada: {from,to} → 'e2e4'. */
-export const moveUci = (m) => coord(m.from) + coord(m.to)
+export const moveUci = (/** @type {{ from: import('../types/index.js').Square, to: import('../types/index.js').Square }} */ m) => coord(m.from) + coord(m.to)

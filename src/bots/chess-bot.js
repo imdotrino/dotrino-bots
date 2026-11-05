@@ -21,12 +21,8 @@ const PAUSE_REOPEN_MS = 90000 // si el rival se va y no vuelve, reabrir sala
 
 export class ChessBot {
   /**
-   * @param {Object} o
-   * @param {import('@dotrino/lobby').Lobby} o.lobby
-   * @param {Object} o.identity
-   * @param {Object} o.engineRules  exports de chessRules.js
-   * @param {Function} o.discoveryChannel  (gameId)=>canal de descubrimiento
-   * @param {Function} o.roomChannel       (gameId, roomId)=>canal de la sala
+   * @param {import('../types/index.js').GameBotOptions & { engineRules: import('../types/index.js').ChessRules, engine: import('../types/index.js').ChessStrategy }} o
+   *   engineRules: exports de chessRules.js; engine: motor de jugada
    */
   constructor ({ lobby, identity, engineRules, engine, discoveryChannel, roomChannel, registryDir = null, nickname, log = console.log }) {
     this.lobby = lobby
@@ -36,16 +32,23 @@ export class ChessBot {
     this.discoveryChannel = discoveryChannel
     this.roomChannel = roomChannel
     this.registryDir = registryDir
+    /** @type {Set<string>} */
     this.botPubkeys = new Set() // pubkeys de la flota → no jugar contra bots
     this.nickname = nickname
+    /** @type {import('../types/index.js').BotLog} */
     this.log = (...a) => log(`[${nickname}]`, ...a)
     this.gameId = 'chess'
+    /** @type {import('@dotrino/lobby').Room | null} */
     this.room = null
+    /** @type {import('../types/index.js').ChessColor | null} */
     this.seat = null
     this._stopped = false
     this._thinking = false
+    /** @type {ReturnType<typeof setTimeout> | null} */
     this._reopenTimer = null
+    /** @type {ReturnType<typeof setTimeout> | null} */
     this._pauseTimer = null
+    /** @type {ReturnType<typeof setInterval> | null} */
     this._presenceTimer = null
   }
 
@@ -75,6 +78,7 @@ export class ChessBot {
     if (this.registryDir) this.botPubkeys = loadBotPubkeys(this.registryDir)
   }
 
+  /** @returns {import('../types/index.js').ChessColor} */
   _opponentSeat () { return this.seat === 'white' ? 'black' : 'white' }
 
   /** ¿El asiento rival está ocupado por un bot de la flota? */
@@ -147,21 +151,24 @@ export class ChessBot {
 
     if (st.status === 'playing' && st.game && st.game.currentTurn === this.seat && !this._thinking) {
       this._thinking = true
-      try { await this._playTurn() } catch (e) { this.log('playTurn err', e.message) } finally { this._thinking = false }
+      try { await this._playTurn() } catch (e) { this.log('playTurn err', /** @type {Error} */ (e).message) } finally { this._thinking = false }
     }
   }
 
   async _playTurn () {
-    const game = this.room?.state?.game
-    if (!game || this.room.state.status !== 'playing' || game.currentTurn !== this.seat) return
-    const move = await this.engine.bestMove(this.rules, game.board, this.seat, game.moveHistory || [])
+    const room = this.room
+    const game = room?.state?.game
+    const seat = this.seat
+    if (!room || !seat || !game || room.state.status !== 'playing' || game.currentTurn !== seat) return
+    const move = await this.engine.bestMove(this.rules, game.board, seat, game.moveHistory || [])
     if (!move) return // sin jugadas legales → el motor declarará mate/tablas
     await sleep(randInt(MOVE_THINK_MIN, MOVE_THINK_MAX)) // "pensar"
     if (this._stopped) return
     // Revalidar que sigue siendo mi turno (el estado pudo cambiar).
-    const cur = this.room?.state
-    if (!cur || cur.status !== 'playing' || cur.game?.currentTurn !== this.seat) return
-    this.room.action({ type: 'move', from: move.from, to: move.to, piece: move.piece, captured: move.captured })
+    const curRoom = this.room
+    const cur = curRoom?.state
+    if (!curRoom || !cur || cur.status !== 'playing' || cur.game?.currentTurn !== this.seat) return
+    curRoom.action({ type: 'move', from: move.from, to: move.to, piece: move.piece, captured: move.captured })
     this.log(`playing ${coord(move.from)}→${coord(move.to)}${move.captured ? ' x' : ''}`)
   }
 
@@ -173,6 +180,7 @@ export class ChessBot {
 
   // Reabrir SOLO cuando la partida termina o la sala se cierra de verdad. Una
   // sala vacía esperando rival se queda abierta INDEFINIDAMENTE (no se reabre).
+  /** @param {string} [reason] */
   _reopenSoon (reason = '?') {
     if (this._stopped || this._reopenTimer) return
     this.log(`reopening room (reason: ${reason})`)

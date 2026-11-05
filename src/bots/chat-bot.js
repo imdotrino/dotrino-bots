@@ -26,7 +26,12 @@
 import { sleep, typeMs, replyDelayMs, randInt } from '../core/human.js'
 import { registerBot, loadBotPubkeys } from '../core/registry.js'
 
+/** @param {string} type @param {unknown} payload @returns {string} `TIPO|JSON` */
 const fmt = (type, payload) => `${type}|${JSON.stringify(payload)}`
+/**
+ * @param {unknown} raw
+ * @returns {{ type: string | null, payload: any }} `payload` es el JSON del otro lado, sin validar
+ */
 function parse (raw) {
   const s = typeof raw === 'string' ? raw : JSON.stringify(raw)
   const i = s.indexOf('|')
@@ -37,10 +42,12 @@ function parse (raw) {
 
 const PENDING_MAX = 20 // tope de la cola de quien todavía no ha saludado
 const MAX_HISTORY = 50 // memoria acotada: el bot recuerda a lo sumo 50 mensajes
+/** @param {number} v @param {number} [lo] @param {number} [hi] */
 const clamp = (v, lo = 0.05, hi = 1) => Math.max(lo, Math.min(hi, v))
 const STOP = new Set(['para', 'pero', 'como', 'esto', 'esta', 'este', 'eso', 'esa', 'que', 'qué', 'con', 'por', 'una', 'unos', 'unas', 'los', 'las', 'del', 'más', 'mas', 'muy', 'sin', 'sus', 'son', 'fue', 'hay', 'ese', 'aqui', 'aquí', 'todo', 'toda', 'nada', 'algo', 'cosa', 'cosas', 'tipo', 'igual', 'gente', 'jaja', 'jajaja'])
 
 export class ChatBot {
+  /** @param {import('../types/index.js').ChatBotOptions} o */
   constructor ({ identity, transport, brain, nickname, room, topics = null, registryDir = null, log = console.log }) {
     this.id = identity
     this.tp = transport
@@ -48,22 +55,32 @@ export class ChatBot {
     this.brain = brain
     this.topics = topics
     this.registryDir = registryDir
+    /** @type {Set<string>} */
     this.botPubkeys = new Set() // pubkeys de la flota (registro fuera de banda)
     this.nickname = nickname
     this.room = room
+    /** @type {import('../types/index.js').BotLog} */
     this.log = (...a) => log(`[${nickname}]`, ...a)
+    /** @type {Map<string, import('../types/index.js').ChatMember>} */
     this.members = new Map() // token -> { token, nickname, pubkey, encryptionPubkey, lastSeen }
+    /** @type {import('../types/index.js').ChatLine[]} */
     this.history = []        // { name, text, isMe, ts }
     this.lastSpokeAt = 0
     this.interest = 0.6      // 0..1 — el indicador que maneja el bot
     this.topicTurns = 0      // mensajes desde el último cambio de tema (madurez del tópico)
+    /** @type {import('../types/index.js').ChatAwaiting | null} */
     this.awaiting = null     // { since, deadline, attempts } cuando hizo una pregunta
+    /** @type {{ name: string | null, text: string } | null} */
     this._mention = null     // { name, text } cuando alguien lo nombró y debe responderle
+    /** @type {ReturnType<typeof setTimeout> | null} */
     this._tickTimer = null
     this._fireAt = 0
+    /** @type {Array<ReturnType<typeof setInterval>>} */
     this._timers = []
     this._stopped = false
+    /** @type {Map<string, string[]>} */
     this._pending = new Map() // token -> mensajes que esperan a su saludo
+    /** @type {Set<string>} */
     this._warned = new Set()  // `token|code` ya avisado (una vez por motivo)
   }
 
@@ -92,19 +109,19 @@ export class ChatBot {
   }
 
   _wireEvents () {
-    this.client.on('message', (from, payload, meta) => {
+    this.client.on('message', (/** @type {string} */ from, /** @type {unknown} */ payload, /** @type {{ sealed?: boolean } | undefined} */ meta) => {
       // El pilar es el único que abre el sobre; aquí solo se comprueba que venía sellado.
       if (!meta?.sealed) { this.log('dropped a directed message that was not sealed'); return }
       const raw = typeof payload === 'string' ? payload : JSON.stringify(payload)
       this._onMessage(from, raw).catch(e => this.log('onMessage err', e.message))
     })
-    this.client.on('channel_joined', (channel, token) => {
+    this.client.on('channel_joined', (/** @type {string} */ channel, /** @type {string} */ token) => {
       if (channel === this.channel && token !== this.myToken) this._discover(token)
     })
     // «Este token es de esta identidad»: sale lo que le estaba esperando y se le reta.
-    this.client.on('peer_identity', (token, publickey) => this._onPeerIdentity(token, publickey))
-    this.client.on('peer_disconnected', (token) => { this._forget(token) })
-    this.client.on('channel_left', (channel, token) => { if (channel === this.channel) this._forget(token) })
+    this.client.on('peer_identity', (/** @type {string} */ token, /** @type {string} */ publickey) => this._onPeerIdentity(token, publickey))
+    this.client.on('peer_disconnected', (/** @type {string} */ token) => { this._forget(token) })
+    this.client.on('channel_left', (/** @type {string} */ channel, /** @type {string} */ token) => { if (channel === this.channel) this._forget(token) })
 
     // Reconexión: el proxy asigna un token nuevo → hay que re-publicar y
     // reanunciarse, si no el bot queda fuera del canal aunque el proceso viva.
@@ -124,6 +141,7 @@ export class ChatBot {
   async join () {
     await this.client.publish(this.channel, { nickname: this.nickname, roomName: this.room })
     this.log(`joined #${this.room} (token ${this.myToken?.slice(0, 8)}…)`)
+    /** @type {string[]} */
     let tokens = []
     try { tokens = await this.client.list(this.channel) } catch (_) {}
     const others = tokens.filter(t => t !== this.myToken)
@@ -134,6 +152,7 @@ export class ChatBot {
     }
   }
 
+  /** @param {string} token */
   _discover (token) {
     if (token === this.myToken) return
     if (!this.members.has(token)) this.members.set(token, { token, nickname: token, lastSeen: Date.now() })
@@ -142,18 +161,28 @@ export class ChatBot {
     else this._greet(token)
   }
 
+  /** @param {string} token */
   _greet (token) {
-    try { this.client.helloTo(token) } catch (e) { this.log('greeting failed:', e?.code || e?.message) }
+    try { this.client.helloTo(token) } catch (e) {
+      const err = /** @type {(Error & { code?: string }) | null | undefined} */ (e)
+      this.log('greeting failed:', err?.code || err?.message)
+    }
   }
 
+  /** @param {string} token */
   _forget (token) {
     this.members.delete(token)
     this._pending.delete(token)
     for (const k of [...this._warned]) if (k.startsWith(token + '|')) this._warned.delete(k)
   }
 
+  /**
+   * @param {string} token
+   * @param {string} publickey
+   */
   _onPeerIdentity (token, publickey) {
     if (!publickey || token === this.myToken) return
+    /** @type {import('../types/index.js').ChatMember} */
     const mem = this.members.get(token) || { token, nickname: token }
     if (!mem.pubkey) mem.pubkey = publickey
     mem.lastSeen = Date.now()
@@ -169,6 +198,8 @@ export class ChatBot {
   /**
    * Manda algo dirigido, SELLADO. A quien no ha saludado se le guarda y se le saluda;
    * a quien no se le puede sellar no se le manda nada y se dice una vez por motivo.
+   * @param {string | string[]} tokens
+   * @param {string} raw  `TIPO|JSON`
    */
   async _send (tokens, raw) {
     const list = (Array.isArray(tokens) ? tokens : [tokens]).filter(t => t && t !== this.myToken)
@@ -185,7 +216,7 @@ export class ChatBot {
       try {
         await this.client.sendSealedTo(t, raw, { peerPubkey })
       } catch (e) {
-        const code = e?.code || 'unknown'
+        const code = /** @type {{ code?: string } | null | undefined} */ (e)?.code || 'unknown'
         const k = `${t}|${code}`
         if (this._warned.has(k)) return
         this._warned.add(k)
@@ -194,11 +225,16 @@ export class ChatBot {
     }))
   }
 
+  /** @param {string} token */
   async _challenge (token) {
     const { nonce } = await this.id.makeChallenge()
     await this._send([token], fmt('IDENTIFY_CHALLENGE', { nonce }))
   }
 
+  /**
+   * @param {string} from  token de quien lo manda
+   * @param {string} raw    `TIPO|JSON`
+   */
   async _onMessage (from, raw) {
     const { type, payload } = parse(raw)
     if (!type) return
@@ -214,6 +250,7 @@ export class ChatBot {
       case 'IDENTIFY_RESPONSE': {
         const res = await this.id.verifyResponse(payload || {})
         if (!res?.ok) return
+        /** @type {import('../types/index.js').ChatMember} */
         const mem = this.members.get(from) || { token: from, lastSeen: Date.now() }
         mem.pubkey = res.publickey
         mem.encryptionPubkey = res.encryptionPubkey || payload.encryptionPubkey || null
@@ -223,6 +260,7 @@ export class ChatBot {
       }
       case 'JOIN_ANNOUNCE':
       case 'HEARTBEAT': {
+        /** @type {import('../types/index.js').ChatMember} */
         const mem = this.members.get(from) || { token: from }
         if (payload?.nickname) mem.nickname = payload.nickname
         mem.lastSeen = Date.now()
@@ -244,14 +282,20 @@ export class ChatBot {
     }
   }
 
+  /**
+   * @param {string} from
+   * @param {any} payload  JSON del otro lado, sin validar
+   */
   async _onEncryptedChat (from, payload) {
     if (!payload?.envelope) return
     if (payload.roomName && payload.roomName !== this.room) return
     const mem = this.members.get(from)
     if (!mem?.encryptionPubkey) { this._challenge(from).catch(() => {}); return }
+    const myToken = this.myToken
+    if (!myToken) return // sin conexión no hay con qué descifrar (antes fallaba dentro del try)
     let plaintext
     try {
-      const r = await this.id.decrypt(mem.encryptionPubkey, this.myToken, payload.envelope)
+      const r = await this.id.decrypt(mem.encryptionPubkey, myToken, payload.envelope)
       plaintext = r.plaintext
     } catch (_) { return }
     const name = payload.nickname || mem.nickname || from.slice(0, 8)
@@ -262,7 +306,11 @@ export class ChatBot {
     this._absorb(plaintext, name)
   }
 
-  /** Ajusta el interés ante un mensaje entrante y reacciona al standby. */
+  /**
+   * Ajusta el interés ante un mensaje entrante y reacciona al standby.
+   * @param {string} text
+   * @param {string | null} [fromName]
+   */
   _absorb (text, fromName = null) {
     const nov = this._novelty(text)
     this.interest = clamp(this.interest + (nov - 0.4) * 0.5)
@@ -286,10 +334,15 @@ export class ChatBot {
 
   // ----- envío -----
 
+  /** @returns {Array<{ token: string, encryptionPubkey: string }>} */
   _recipients () {
-    return [...this.members.values()].filter(m => m.encryptionPubkey).map(m => ({ token: m.token, encryptionPubkey: m.encryptionPubkey }))
+    return [...this.members.values()].filter(m => m.encryptionPubkey).map(m => ({ token: m.token, encryptionPubkey: /** @type {string} */ (m.encryptionPubkey) }))
   }
 
+  /**
+   * @param {string} text
+   * @returns {Promise<boolean>} false si no hay a quién mandarlo
+   */
   async sendChat (text) {
     const recipients = this._recipients()
     if (recipients.length === 0) return false
@@ -303,7 +356,12 @@ export class ChatBot {
     return true
   }
 
-  /** Compone (DeepSeek) y envía con tiempo de tipeo. `track` arma el standby. */
+  /**
+   * Compone (DeepSeek) y envía con tiempo de tipeo. `track` arma el standby.
+   * @param {import('../types/index.js').ChatMode} mode
+   * @param {{ trigger?: string | null, targetName?: string | null, wantQuestion?: boolean, headline?: string | null, mentionText?: string | null }} [opts]
+   * @param {boolean} [track]
+   */
   async _speak (mode, opts = {}, track = true) {
     await sleep(randInt(800, 2600)) // micro-pausa de "empezar a escribir"
     if (this._stopped) return
@@ -331,12 +389,14 @@ export class ChatBot {
 
   // ----- scheduler gobernado por el interés -----
 
+  /** @param {number} ms */
   _arm (ms) {
     if (this._tickTimer) clearTimeout(this._tickTimer)
     this._fireAt = Date.now() + ms
     this._tickTimer = setTimeout(() => this._onTick().catch(() => {}), ms)
   }
 
+  /** @param {number | null} [forceMs] */
   _scheduleNext (forceMs = null) {
     let ms = forceMs != null ? forceMs : replyDelayMs(this.interest)
     if (this.awaiting) {
@@ -371,7 +431,7 @@ export class ChatBot {
       } else {
         this.interest = clamp(this.interest - 0.05) // se enfría si no pasa nada
       }
-    } catch (e) { this.log('tick err', e.message) }
+    } catch (e) { this.log('tick err', /** @type {Error} */ (e).message) }
     this._scheduleNext()
   }
 
@@ -392,7 +452,16 @@ export class ChatBot {
     const reviving = idle > 150000 // estuvo callado un rato → reintroduce tópico
     // Preguntas POCO recurrentes: la mayoría de los mensajes son afirmaciones.
     let wantQuestion = Math.random() < (0.12 + 0.22 * this.interest)
-    let mode = 'normal'; let trigger = null; let targetName = null; let headline = null; let mentionText = null
+    /** @type {import('../types/index.js').ChatMode} */
+    let mode = 'normal'
+    /** @type {string | null} */
+    let trigger = null
+    /** @type {string | null} */
+    let targetName = null
+    /** @type {string | null} */
+    let headline = null
+    /** @type {string | null} */
+    let mentionText = null
     if (this._mention) {
       // Alguien me nombró → le respondo directamente, contestando lo que dijo.
       mode = 'reply'; targetName = this._mention.name; mentionText = this._mention.text
@@ -434,10 +503,12 @@ export class ChatBot {
 
   /** Venció el standby: primero un empujón, luego fastidio y desenganche. */
   async _escalate () {
-    this.awaiting.attempts++
-    if (this.awaiting.attempts === 1) {
+    // Solo lo llama _onTick con `this.awaiting` puesto.
+    const awaiting = /** @type {import('../types/index.js').ChatAwaiting} */ (this.awaiting)
+    awaiting.attempts++
+    if (awaiting.attempts === 1) {
       await this._speak('nudge', {}, false)
-      this.awaiting.deadline = Date.now() + randInt(45000, 120000)
+      awaiting.deadline = Date.now() + randInt(45000, 120000)
       this.interest = clamp(this.interest - 0.12)
       this.log(`no reply -> nudging (interest ${this.interest.toFixed(2)})`)
     } else {
@@ -450,11 +521,17 @@ export class ChatBot {
 
   // ----- novedad / repetición / disparadores -----
 
+  /** @param {unknown} text @returns {string[]} */
   _tokens (text) {
     return (String(text || '').toLowerCase().match(/[a-záéíóúñü]{4,}/gi) || []).filter(w => !STOP.has(w))
   }
 
-  /** 1 = totalmente nuevo, 0 = repite lo reciente (Jaccard contra `recent`). */
+  /**
+   * 1 = totalmente nuevo, 0 = repite lo reciente (Jaccard contra `recent`).
+   * @param {string} text
+   * @param {import('../types/index.js').ChatLine[]} [recent]
+   * @returns {number}
+   */
   _novelty (text, recent = this.history.slice(0, -1).slice(-8)) {
     const cur = new Set(this._tokens(text))
     if (cur.size === 0) return 0.5
@@ -474,12 +551,16 @@ export class ChatBot {
   _repetitive () {
     const texts = this.history.slice(-5).map(h => h.text)
     if (texts.length < 4) return false
+    /** @type {Set<string>} */
     const seen = new Set(); let repeats = 0; let total = 0
     for (const t of texts) for (const w of this._tokens(t)) { total++; if (seen.has(w)) repeats++; else seen.add(w) }
     return total > 0 && repeats / total > 0.45
   }
 
-  /** Palabra notable del último mensaje ajeno, para pivotar de tema. */
+  /**
+   * Palabra notable del último mensaje ajeno, para pivotar de tema.
+   * @returns {string | null}
+   */
   _trigger () {
     const lastOther = [...this.history].reverse().find(h => !h.isMe)
     if (!lastOther) return null
@@ -491,6 +572,7 @@ export class ChatBot {
    * Clasifica un peer una vez conocida su pubkey (tras el handshake): si su
    * pubkey está en el registro de la flota es 'bot'; si no, es un usuario real.
    * No hay nada en el cable que lo delate: la conversación trata a todos igual.
+   * @param {import('../types/index.js').ChatMember} mem
    */
   _classify (mem) {
     if (!mem || !mem.pubkey) return
@@ -532,19 +614,25 @@ export class ChatBot {
     return false
   }
 
-  /** Un titular actual del feed para sembrar un tema nuevo (o null). */
+  /**
+   * Un titular actual del feed para sembrar un tema nuevo (o null).
+   * @returns {Promise<string | null>}
+   */
   async _topicHeadline () {
     if (!this.topics) return null
     try { return await this.topics.randomHeadline() } catch { return null }
   }
 
+  /** @param {unknown} text @returns {boolean} */
   _addressesMe (text) {
     return new RegExp(`\\b${this.nickname}\\b`, 'i').test(String(text || ''))
   }
 
+  /** @returns {string | null} */
   _maybeTarget () {
     if (Math.random() > 0.18) return null // nombrar a alguien es ocasional, no la norma
-    const names = [...this.members.values()].map(m => m.nickname).filter(n => n && n !== this.nickname && n.length < 20)
+    const names = [...this.members.values()].map(m => m.nickname)
+      .filter(/** @type {(n: string | undefined) => n is string} */ (n => !!n && n !== this.nickname && n.length < 20))
     return names.length ? names[Math.floor(Math.random() * names.length)] : null
   }
 
@@ -554,6 +642,7 @@ export class ChatBot {
     // propio timer espaciado (10 min) para no reordenar/notificar el canal.
     this._registerSelf()
     this._reloadRegistry()
+    /** @type {string[]} */
     let tokens = []
     try { tokens = await this.client.list(this.channel) } catch (_) {}
     const others = tokens.filter(t => t !== this.myToken)

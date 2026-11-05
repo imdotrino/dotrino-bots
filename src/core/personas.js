@@ -17,12 +17,20 @@ export const PERSONAS = [
   { name: 'Bruno', persona: 'Bruno, 45 años, carpintero sensato y conversador, da consejos de la vida' }
 ]
 
+/**
+ * @param {number} index
+ * @returns {{ name: string, persona: string }}
+ */
 export function personaFor (index) {
   return PERSONAS[index % PERSONAS.length]
 }
 
 // Texto de persona para un nombre: la conocida si el nombre coincide (sin mayúsculas),
 // o una genérica con ese nombre.
+/**
+ * @param {string} name
+ * @returns {string}
+ */
 export function personaByName (name) {
   const known = PERSONAS.find(p => p.name.toLowerCase() === name.toLowerCase())
   return known?.persona || `${name}, una persona conversadora y amable`

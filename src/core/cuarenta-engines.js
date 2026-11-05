@@ -7,6 +7,10 @@
  */
 import { choosePlay, chooseRob, chooseCarryRob, chooseCut } from './cuarenta-engine.js'
 
+/**
+ * @param {string} [spec]  'heuristic:N' (1 fácil · 2 normal · 3 difícil)
+ * @returns {import('../types/index.js').CuarentaStrategy}
+ */
 export function createCuarentaEngine (spec = 'heuristic:2') {
   const lvl = parseInt(String(spec).split(':')[1], 10)
   const level = Math.max(1, Math.min(3, Number.isFinite(lvl) ? lvl : 2))

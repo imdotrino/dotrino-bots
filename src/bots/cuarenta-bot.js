@@ -33,16 +33,15 @@ const SCAN_INTERVAL_MS = 6000  // cada cuánto el filler busca mesas que rellena
 
 export class CuarentaBot {
   /**
-   * @param {Object} o
-   * @param {import('@dotrino/lobby').Lobby} o.lobby
-   * @param {Object} o.identity
-   * @param {Object} o.rules               exports de cuarentaRules.js
-   * @param {Object} o.engine              estrategia de carta { name, bestMove }
-   * @param {Function} o.setPendingConfig  del motor de la app (host fija activeSeats)
-   * @param {Function} o.discoveryChannel  (gameId)=>canal de descubrimiento
-   * @param {Function} o.roomChannel       (gameId, roomId)=>canal de la sala
-   * @param {'host'|'filler'} o.role
-   * @param {2|4} o.tableSize
+   * @param {import('../types/index.js').GameBotOptions & {
+   *   rules: import('../types/index.js').CuarentaRules,
+   *   engine: import('../types/index.js').CuarentaStrategy,
+   *   setPendingConfig: import('../types/index.js').CuarentaApp['setPendingConfig'],
+   *   role?: 'host' | 'filler',
+   *   tableSize?: 2 | 4
+   * }} o
+   *   rules: exports de cuarentaRules.js; engine: estrategia de carta;
+   *   setPendingConfig: del motor de la app (el host fija activeSeats)
    */
   constructor ({ lobby, identity, rules, engine, setPendingConfig, discoveryChannel, roomChannel, role = 'host', tableSize = 2, registryDir = null, nickname, log = console.log }) {
     this.lobby = lobby
@@ -56,19 +55,27 @@ export class CuarentaBot {
     this.tableSize = tableSize === 4 ? 4 : 2
     this.level = engine?.level || 2 // dificultad (1 fácil · 2 normal · 3 difícil)
     this.registryDir = registryDir
+    /** @type {Set<string>} */
     this.botPubkeys = new Set() // pubkeys de la flota → distinguir bots de humanos
+    /** @type {Map<string, import('../types/index.js').BotRegistryEntry>} */
     this.botMeta = new Map() // pubkey → {name, level} de la flota (emparejar por nivel)
     this.nickname = nickname
+    /** @type {import('../types/index.js').BotLog} */
     this.log = (...a) => log(`[${nickname}]`, ...a)
     this.gameId = 'cuarenta'
+    /** @type {import('@dotrino/lobby').Room | null} */
     this.room = null
     this._stopped = false
     this._thinking = false
     this._pending = false // update llegado mientras pensaba → reprocesar al terminar
     this._claiming = false // filler: tomando asiento (evita doble takeSeat)
+    /** @type {ReturnType<typeof setTimeout> | null} */
     this._reopenTimer = null
+    /** @type {ReturnType<typeof setTimeout> | null} */
     this._pauseTimer = null
+    /** @type {ReturnType<typeof setInterval> | null} */
     this._presenceTimer = null
+    /** @type {ReturnType<typeof setInterval> | null} */
     this._scanTimer = null
   }
 
@@ -98,9 +105,17 @@ export class CuarentaBot {
     this.botPubkeys = loadBotPubkeys(this.registryDir)
     this.botMeta = loadBotMeta(this.registryDir)
   }
-  _hostLevel (pubkey) { return this.botMeta.get(pubkey)?.level }
+  /**
+   * @param {string | null} pubkey
+   * @returns {unknown} el `level` que el host anotó en el registro
+   */
+  _hostLevel (pubkey) { return pubkey == null ? undefined : this.botMeta.get(pubkey)?.level }
 
-  /** ¿Esta pubkey es de un bot de la flota? (si no está en el registro → humano) */
+  /**
+   * ¿Esta pubkey es de un bot de la flota? (si no está en el registro → humano)
+   * @param {string | null | undefined} pk
+   * @returns {boolean}
+   */
   _isBot (pk) {
     if (!pk) return false
     if (this.botPubkeys.has(pk)) return true
@@ -108,8 +123,11 @@ export class CuarentaBot {
     return this.botPubkeys.has(pk)
   }
 
+  /** @param {import('@dotrino/lobby').RoomState | null | undefined} st @returns {string[]} */
   _seatIds (st) { return Object.keys(st?.seats || {}) }
+  /** @param {import('@dotrino/lobby').RoomState} st @returns {string[]} */
   _occupied (st) { return this._seatIds(st).filter(id => st.seats[id].occupied) }
+  /** @param {import('@dotrino/lobby').RoomState} st @returns {number} */
   _openCount (st) { return this._seatIds(st).filter(id => !st.seats[id].occupied).length }
   _mySeat () { return this.room?.mySeat || null }
 
@@ -146,6 +164,7 @@ export class CuarentaBot {
     } catch (_) {}
   }
 
+  /** @param {import('@dotrino/lobby').RoomState} st */
   _maybeStart (st) {
     if (st.status !== 'waiting') return
     const occ = this._occupied(st)
@@ -159,9 +178,9 @@ export class CuarentaBot {
     if (humans.length < 1) return // NUNCA arrancar sin un humano
     try {
       this.setPendingConfig({ activeSeats: occ }) // orden p1..p4 → equipos {p1,p3} vs {p2,p4}
-      const ok = this.room.start()
+      const ok = /** @type {import('@dotrino/lobby').Room} */ (this.room).start()
       this.log(`starting a ${this.tableSize}-player game (humans: ${humans.length})${ok ? '' : ' (start rejected)'}`)
-    } catch (e) { this.log('start err', e.message) }
+    } catch (e) { this.log('start err', /** @type {Error} */ (e).message) }
   }
 
   // ───────────────────────── FILLER ─────────────────────────
@@ -170,6 +189,7 @@ export class CuarentaBot {
     // Ya estoy (o estoy resolviendo) una sala: el handler 'update' decide el asiento.
     if (this.room) return
 
+    /** @type {import('@dotrino/lobby').RoomSummary[]} */
     let rooms = []
     try { rooms = await this.lobby.listRooms({ timeout: 1200 }) } catch (_) { return }
     this._reloadRegistry()
@@ -186,25 +206,29 @@ export class CuarentaBot {
       // El estado de asientos NO está listo apenas resuelve joinRoom: me siento en el
       // handler 'update', cuando ya conozco los asientos (ver _onUpdate, rama filler).
       // Con la pubkey del host (viene en el resumen) el saludo ya sale sellado.
-      const room = await this.lobby.joinRoom(pick.roomId, { playerName: this.nickname, hostPubkey: pick.hostPubkey })
+      const room = await this.lobby.joinRoom(pick.roomId, { playerName: this.nickname, hostPubkey: /** @type {string} */ (pick.hostPubkey) }) // el filtro solo deja hosts de la flota
       this.room = room
       this._claiming = false
       this._bind(room)
       this.log(`joining a fleet table (${pick.roomId?.slice(0, 8)}…)…`)
       this._onUpdate() // por si el estado ya llegó
-    } catch (e) { this.log('join err', e.message); this.room = null }
+    } catch (e) { this.log('join err', /** @type {Error} */ (e).message); this.room = null }
   }
 
-  /** Filler ya unido a una sala en espera: toma asiento (dejando ≥1 al humano) o se retira. */
+  /**
+   * Filler ya unido a una sala en espera: toma asiento (dejando ≥1 al humano) o se retira.
+   * @param {import('@dotrino/lobby').RoomState} st
+   */
   _fillerManageSeat (st) {
     if (this._seatIds(st).length === 0) return // estado de asientos aún no sincronizado
     const open = this._openCount(st)
     if (!this._mySeat()) {
       if (open >= 2 && !this._claiming) {
         this._claiming = true
-        const ok = this.room.takeSeat() // primer asiento libre
+        const room = /** @type {import('@dotrino/lobby').Room} */ (this.room) // _onUpdate solo llama con sala
+        const ok = room.takeSeat() // primer asiento libre
         if (ok) {
-          this.room.setReady(true)
+          room.setReady(true)
           setTimeout(() => { if (this._mySeat()) this.log(`seated at ${this._mySeat()}, ready — waiting for a human`) }, 600)
         }
         // si el asiento no "prende" (carrera con otro filler), reintentar luego
@@ -230,6 +254,7 @@ export class CuarentaBot {
   }
 
   // ───────────────────────── común ─────────────────────────
+  /** @param {import('@dotrino/lobby').Room} room */
   _bind (room) {
     room.on('update', () => { if (this.room === room) this._onUpdate() })
     room.on('state', () => { if (this.room === room) this._onUpdate() })
@@ -281,7 +306,7 @@ export class CuarentaBot {
             const robbed = g.carry ? await this._tryCarryRob() : false
             if (!robbed && g.turn === seat) await this._playTurn()
           }
-        } catch (e) { this.log('act err', e.message) } finally { this._thinking = false }
+        } catch (e) { this.log('act err', /** @type {Error} */ (e).message) } finally { this._thinking = false }
         // ¿Avanzó el estado mientras pensaba? Reproceso el más nuevo. Los guards de
         // fase/turno/ventana cortan la cadena en cuanto no queda nada que hacer.
         if (this._pending && !this._stopped) {
@@ -294,31 +319,35 @@ export class CuarentaBot {
 
   async _playTurn () {
     const seat = this._mySeat()
-    const g = this.room?.state?.game
-    if (!g || this.room.state.status !== 'playing' || g.phase !== 'play' || g.turn !== seat) return false
+    const room = this.room
+    const g = room?.state?.game
+    if (!room || !g || room.state.status !== 'playing' || g.phase !== 'play' || g.turn !== seat) return false
     const move = await this.engine.play(this.rules, g) // { card, captured }
     if (!move) return false
     await sleep(randInt(MOVE_THINK_MIN, MOVE_THINK_MAX)) // "pensar"
     if (this._stopped) return false
-    const cur = this.room?.state // revalidar que sigue siendo mi turno en fase play
-    if (!cur || cur.status !== 'playing' || cur.game?.phase !== 'play' || cur.game?.turn !== seat) return false
+    const curRoom = this.room
+    const cur = curRoom?.state // revalidar que sigue siendo mi turno en fase play
+    if (!curRoom || !cur || cur.status !== 'playing' || cur.game?.phase !== 'play' || cur.game?.turn !== seat) return false
     const captured = move.captured || []
-    this.room.action({ type: 'play', card: move.card, captured })
+    curRoom.action({ type: 'play', card: move.card, captured })
     this.log(captured.length ? `capturing with ${move.card} (+${captured.length})` : `discarding ${move.card}`)
     return true
   }
 
   /** Corte por la data (fase 'draw'): escojo una carta boca abajo si aún no lo hice. */
   async _tryCut () {
-    const g = this.room?.state?.game
-    if (!g || this.room.state.status !== 'playing' || g.phase !== 'draw') return false
+    const room = this.room
+    const g = room?.state?.game
+    if (!room || !g || room.state.status !== 'playing' || g.phase !== 'draw') return false
     if (g.draw?.myPick) return false // ya escogí
     const cut = await this.engine.cut(this.rules, g) // { index } | null
     if (!cut || cut.index == null) return false
     await sleep(randInt(900, 3500)) // "pensar"; jitter → no cortan todos a la vez
     if (this._stopped) return false
-    const cur = this.room?.state // revalidar: sigo en corte y sin haber escogido
-    if (!cur || cur.status !== 'playing' || cur.game?.phase !== 'draw' || cur.game?.draw?.myPick) return false
+    const curRoom = this.room
+    const cur = curRoom?.state // revalidar: sigo en corte y sin haber escogido
+    if (!curRoom || !cur || cur.status !== 'playing' || cur.game?.phase !== 'draw' || cur.game?.draw?.myPick) return false
     // el índice elegido pudo quedar tomado por otro mientras pensaba → reelegir
     const taken = new Set(cur.game.draw?.takenIndexes || [])
     let index = cut.index
@@ -327,23 +356,25 @@ export class CuarentaBot {
       if (!re || re.index == null) return false
       index = re.index
     }
-    this.room.action({ type: 'cut', index })
+    curRoom.action({ type: 'cut', index })
     this.log('discarding for the data')
     return true
   }
 
   /** Ventana de robo abierta: si puedo levantar la carta dejada, la robo. */
   async _tryRob () {
-    const g = this.room?.state?.game
-    if (!g || this.room.state.status !== 'playing' || g.phase !== 'claim') return false
+    const room = this.room
+    const g = room?.state?.game
+    if (!room || !g || room.state.status !== 'playing' || g.phase !== 'claim') return false
     const rob = await this.engine.rob(this.rules, g) // { captured } | null
     if (!rob || !rob.captured?.length) return false
     await sleep(randInt(900, 3500)) // pensar; jitter → no roban todos a la vez
     if (this._stopped) return false
-    const cur = this.room?.state // revalidar que la ventana sigue abierta (misma carta)
-    if (!cur || cur.status !== 'playing' || cur.game?.phase !== 'claim' || cur.game?.claimCardId !== g.claimCardId) return false
+    const curRoom = this.room
+    const cur = curRoom?.state // revalidar que la ventana sigue abierta (misma carta)
+    if (!curRoom || !cur || cur.status !== 'playing' || cur.game?.phase !== 'claim' || cur.game?.claimCardId !== g.claimCardId) return false
     // claimCardId → si el robo llega tarde (otra carta), el motor lo IGNORA (no falta).
-    this.room.action({ type: 'rob', captured: rob.captured, claimCardId: g.claimCardId })
+    curRoom.action({ type: 'rob', captured: rob.captured, claimCardId: g.claimCardId })
     this.log(`taking the caída (+${rob.captured.length})`)
     return true
   }
@@ -351,16 +382,18 @@ export class CuarentaBot {
   /** Ventana de carry (fase 'play'): roba la continuación colgante de la escalera.
    *  Cualquier asiento puede; el turno NO cambia. Devuelve true si envió el robo. */
   async _tryCarryRob () {
-    const g = this.room?.state?.game
-    if (!g || this.room.state.status !== 'playing' || g.phase !== 'play' || !g.carry) return false
+    const room = this.room
+    const g = room?.state?.game
+    if (!room || !g || room.state.status !== 'playing' || g.phase !== 'play' || !g.carry) return false
     const rob = await this.engine.carryRob(this.rules, g) // { captured } | null
     if (!rob || !rob.captured?.length) return false
     await sleep(randInt(800, 3000)) // pensar; jitter → no roban todos a la vez
     if (this._stopped) return false
-    const cur = this.room?.state // revalidar que el mismo carry sigue abierto
-    if (!cur || cur.status !== 'playing' || cur.game?.phase !== 'play' || cur.game?.carry?.value !== g.carry.value) return false
+    const curRoom = this.room
+    const cur = curRoom?.state // revalidar que el mismo carry sigue abierto
+    if (!curRoom || !cur || cur.status !== 'playing' || cur.game?.phase !== 'play' || cur.game?.carry?.value !== g.carry.value) return false
     // carryValue → si la continuación ya avanzó (6→7), el motor IGNORA el robo (no falta).
-    this.room.action({ type: 'rob', captured: rob.captured, carryValue: g.carry.value })
+    curRoom.action({ type: 'rob', captured: rob.captured, carryValue: g.carry.value })
     this.log(`taking the carry ${g.carry.value} (+${rob.captured.length})`)
     return true
   }
@@ -387,6 +420,7 @@ export class CuarentaBot {
 
   // El host reabre SOLO al terminar/cerrarse la mesa. Una mesa vacía esperando
   // jugadores se queda abierta indefinidamente (no se reabre).
+  /** @param {string} [reason] */
   _reopenSoon (reason = '?') {
     if (this._stopped || this._reopenTimer || this.role !== 'host') return
     this.log(`reopening table (reason: ${reason})`)

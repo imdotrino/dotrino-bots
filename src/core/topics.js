@@ -11,9 +11,11 @@
  * al pivote por palabra del último mensaje.
  */
 
+/** @param {string} topic @returns {string} */
 const GN = (topic) =>
   `https://news.google.com/rss/headlines/section/topic/${topic}?hl=es-419&gl=AR&ceid=AR:es`
 
+/** @type {Record<string, string>} */
 export const FEEDS = {
   general: 'https://news.google.com/rss?hl=es-419&gl=AR&ceid=AR:es',
   tech: GN('TECHNOLOGY'),
@@ -25,6 +27,10 @@ export const ALL_CATEGORIES = Object.keys(FEEDS)
 
 const TTL_MS = 12 * 60 * 60 * 1000 // 12 h
 
+/**
+ * @param {unknown} s
+ * @returns {string}
+ */
 function decodeEntities (s) {
   return String(s || '')
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
@@ -35,7 +41,12 @@ function decodeEntities (s) {
     .trim()
 }
 
+/**
+ * @param {string} xml
+ * @returns {string[]}
+ */
 function parseTitles (xml) {
+  /** @type {string[]} */
   const out = []
   const items = xml.match(/<item\b[\s\S]*?<\/item>/gi) || []
   for (const item of items) {
@@ -59,13 +70,19 @@ export class TopicFeed {
     this.categories = categories.filter(c => FEEDS[c])
     if (this.categories.length === 0) this.categories = ALL_CATEGORIES
     this.ttlMs = ttlMs
+    /** @type {string[]} */
     this._cache = []
     this._fetchedAt = 0
+    /** @type {Promise<string[]> | null} */
     this._inflight = null
   }
 
   get stale () { return Date.now() - this._fetchedAt > this.ttlMs }
 
+  /**
+   * @param {string} url
+   * @returns {Promise<string[]>}
+   */
   async _fetchOne (url) {
     try {
       const res = await fetch(url, {
@@ -77,7 +94,10 @@ export class TopicFeed {
     } catch (_) { return [] }
   }
 
-  /** Refresca el cache (idempotente concurrente). */
+  /**
+   * Refresca el cache (idempotente concurrente).
+   * @returns {Promise<string[]>}
+   */
   async refresh () {
     if (this._inflight) return this._inflight
     this._inflight = (async () => {
@@ -93,7 +113,10 @@ export class TopicFeed {
   /** Asegura cache fresca (consulta al iniciar y cuando vence el TTL). */
   async warm () { if (this.stale || this._cache.length === 0) await this.refresh() }
 
-  /** Un titular actual al azar, o null si no hay feed disponible. */
+  /**
+   * Un titular actual al azar, o null si no hay feed disponible.
+   * @returns {Promise<string | null>}
+   */
   async randomHeadline () {
     await this.warm()
     if (this._cache.length === 0) return null

@@ -12,7 +12,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..', '..') // dotrino-bots/
 const ECO_ROOT = path.resolve(ROOT, '..')        // Dotrino/
 
+/**
+ * @param {string} file
+ * @returns {Record<string, string>}
+ */
 function parseEnvFile (file) {
+  /** @type {Record<string, string>} */
   const out = {}
   try {
     const txt = fs.readFileSync(file, 'utf8')
