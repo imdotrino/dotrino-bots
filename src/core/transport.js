@@ -12,6 +12,7 @@
  */
 import { PROXY_URL } from './env.js'
 import { installNodeGlobals } from './node-globals.js'
+import { directLadder } from './ladder.js'
 
 /**
  * Crea y conecta el transporte para un bot, y lo identifica con su vault.
@@ -27,9 +28,9 @@ export async function createTransport ({ identity, dir, url = PROXY_URL }) {
   // Import dinámico DESPUÉS de instalar los globals que el paquete usa.
   const { getWebSocketProxyClient, identitySealing } = await import('@dotrino/proxy-client')
 
-  // WebRTC off: los bots usan el proxy como transporte (no hace falta P2P y
-  // RTCPeerConnection no existe en Node). Reconexión prácticamente ilimitada:
-  // un bot de larga duración no debe rendirse tras 5 intentos.
+  // La escalera completa (`./ladder.js`): WebRTC, Bluetooth y red local, con canal directo
+  // solo para quien se identificó. Reconexión prácticamente ilimitada: un bot de larga
+  // duración no debe rendirse tras 5 intentos.
   //
   // SELLADO (CONVENCIONES §4.1): el proxio enruta pero no cifra. `requireSealed` corta
   // en las dos direcciones, y va puesto ANTES de conectar: sin llave de cifrado no hay
@@ -40,11 +41,13 @@ export async function createTransport ({ identity, dir, url = PROXY_URL }) {
     e.code = 'no-encpub'
     throw e
   }
-  const client = getWebSocketProxyClient({
-    url, enableWebRTC: false, autoReconnect: true,
+  const ladder = directLadder()
+  const client = ladder.bind(getWebSocketProxyClient({
+    url, autoReconnect: true,
     maxReconnectAttempts: 100000, reconnectDelay: 4000,
-    requireSealed: true
-  })
+    requireSealed: true,
+    ...ladder.options
+  }))
   client.updateConfig({ myEncPub, sealing: identitySealing(identity, { app: 'dotrino-chat' }) })
 
   const token = await client.connect()

@@ -50,6 +50,7 @@ async function buildChess (identity, dir) {
   const { installNodeGlobals } = await import('./core/node-globals.js')
   installNodeGlobals(dir)
   const { getWebSocketProxyClient } = await import('@dotrino/proxy-client')
+  const { directLadder } = await import('./core/ladder.js')
   const { createLobby, discoveryChannel, roomChannel } = await import('@dotrino/lobby')
   const { loadChessEngine } = await import('./core/chess-engine.js')
   const { createChessEngine } = await import('./core/chess-engines.js')
@@ -59,10 +60,12 @@ async function buildChess (identity, dir) {
   const { rules, makeChessEngine } = await loadChessEngine()
   const engine = makeChessEngine({ ...rules }) // motor de reglas que corre el lobby (host)
   const strategy = createChessEngine(process.env.BOT_CHESS_ENGINE || 'minimax:3', { persona: BOT_PERSONA })
-  const proxy = getWebSocketProxyClient({
-    url: PROXY_URL, enableWebRTC: false, autoReconnect: true,
-    maxReconnectAttempts: 100000, reconnectDelay: 4000
-  })
+  const ladder = directLadder()
+  const proxy = ladder.bind(getWebSocketProxyClient({
+    url: PROXY_URL, autoReconnect: true,
+    maxReconnectAttempts: 100000, reconnectDelay: 4000,
+    ...ladder.options
+  }))
   const lobby = await createLobby({
     gameId: 'chess', seats: ['white', 'black'], engine, proxy, identity,
     start: 'full', onSeatVacated: 'pause', playerName: BOT_NAME
@@ -79,6 +82,7 @@ async function buildCuarenta (identity, dir) {
   const { installNodeGlobals } = await import('./core/node-globals.js')
   installNodeGlobals(dir)
   const { getWebSocketProxyClient } = await import('@dotrino/proxy-client')
+  const { directLadder } = await import('./core/ladder.js')
   const { createLobby, discoveryChannel, roomChannel } = await import('@dotrino/lobby')
   const { loadCuarentaEngine } = await import('./core/cuarenta-engine.js')
   const { createCuarentaEngine } = await import('./core/cuarenta-engines.js')
@@ -91,10 +95,12 @@ async function buildCuarenta (identity, dir) {
   const { rules, makeCuarentaEngine, setPendingConfig } = await loadCuarentaEngine()
   const engine = makeCuarentaEngine() // motor de reglas que corre el host del lobby
   const strategy = createCuarentaEngine(process.env.BOT_CUARENTA_ENGINE || 'heuristic:2')
-  const proxy = getWebSocketProxyClient({
-    url: PROXY_URL, enableWebRTC: false, autoReconnect: true,
-    maxReconnectAttempts: 100000, reconnectDelay: 4000
-  })
+  const ladder = directLadder()
+  const proxy = ladder.bind(getWebSocketProxyClient({
+    url: PROXY_URL, autoReconnect: true,
+    maxReconnectAttempts: 100000, reconnectDelay: 4000,
+    ...ladder.options
+  }))
   // El host fija el tamaño con sus asientos (2 ó 4); el filler usa 4 y adopta los del host.
   const seats = (role === 'host' && tableSize === 2) ? ['p1', 'p2'] : ['p1', 'p2', 'p3', 'p4']
   const lobby = await createLobby({
